@@ -622,6 +622,11 @@ class PagerPageHolder(
                                 pageView?.background = page.bg
                             }
                         }
+                        bindTranslation(
+                            viewer.activity.translationSession, page,
+                            !isAnimated && extraPage == null && page.firstHalf == null &&
+                                viewer.config.hingeGapSize == 0 && !viewer.config.imageCropBorders && !(viewer.config.splitPages && page.longPage == true),
+                        )
                     }
                 } catch (_: Exception) {
                     try {

@@ -60,7 +60,7 @@ android {
 
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".debugJ2K"
+            applicationIdSuffix = ".geminiJ2K"
             versionNameSuffix = "-d${getCommitCount()}"
         }
         getByName("release") {

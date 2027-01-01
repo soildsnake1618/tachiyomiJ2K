@@ -264,6 +264,13 @@ class WebtoonPageHolder(
                         },
                 ),
             )
+            page?.let {
+                frame.bindTranslation(
+                    viewer.activity.translationSession, it,
+                    !isAnimated && !viewer.config.splitPages &&
+                        !(if (viewer.hasMargins) viewer.config.verticalCropBorders else viewer.config.webtoonCropBorders),
+                )
+            }
         }
         // Suspend the coroutine to close the input stream only when the WebtoonPageHolder is recycled
         suspendCancellableCoroutine<Nothing> { continuation ->

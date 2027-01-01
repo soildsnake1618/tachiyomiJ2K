@@ -7,4 +7,8 @@
         android:icon="@drawable/ic_page_next_outline_24dp"
         android:title="@string/shift_one_page_over"
         app:showAsAction="ifRoom" />
+    <item android:id="@+id/action_gemini_toggle"
+        android:title="Dịch AI" android:checkable="true" app:showAsAction="never" />
+    <item android:id="@+id/action_gemini_settings"
+        android:title="Cài đặt Dịch AI" app:showAsAction="never" />
 </menu>

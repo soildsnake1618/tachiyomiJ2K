@@ -2,6 +2,16 @@ package eu.kanade.tachiyomi.ui.reader.viewer
 
 import android.content.Context
 import android.graphics.PointF
+import android.graphics.RectF
+import android.widget.Toast
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.translator.ReaderTranslationSession
+import eu.kanade.tachiyomi.ui.reader.translator.TranslatedBubbleOverlayView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -53,6 +63,84 @@ open class ReaderPageImageView
 
         private var config: Config? = null
 
+        private val translationScope = MainScope()
+        private var translationJob: Job? = null
+        private var translationSession: ReaderTranslationSession? = null
+        private var translationPage: ReaderPage? = null
+        private var translationEligible = false
+        private var overlay: TranslatedBubbleOverlayView? = null
+
+        fun bindTranslation(session: ReaderTranslationSession, page: ReaderPage, eligible: Boolean) {
+            translationSession = session
+            translationPage = page
+            translationEligible = eligible
+            beginTranslation()
+        }
+
+        private fun beginTranslation() {
+            translationJob?.cancel()
+            overlay?.clear()
+            val session = translationSession ?: return
+            val page = translationPage ?: return
+            if (!isAttachedToWindow) return
+            translationJob = translationScope.launch {
+                session.state.collectLatest { state ->
+                    overlay?.clear()
+                    if (!state.config.enabled || state.config.apiKey.isBlank() || !session.isSelected(page)) return@collectLatest
+                    val image = pageView as? SubsamplingScaleImageView
+                    if (!translationEligible || state.spread || image == null) {
+                        Toast.makeText(context, "Dịch AI: dùng trang đơn, tắt cắt viền/chia trang.", Toast.LENGTH_SHORT).show()
+                        return@collectLatest
+                    }
+                    if (!image.isReady) return@collectLatest
+                    try {
+                        val result = session.translate(page, state.config)
+                        if (!session.isSelected(page) || state.config != session.state.value.config) return@collectLatest
+                        val layer = overlay ?: TranslatedBubbleOverlayView(context).also {
+                            it.isClickable = false
+                            it.isFocusable = false
+                            addView(it, MATCH_PARENT, MATCH_PARENT)
+                            overlay = it
+                        }
+                        layer.imageBounds = {
+                            val current = pageView as? SubsamplingScaleImageView
+                            if (current == null || !current.isReady) null else {
+                                val start = current.sourceToViewCoord(0f, 0f)
+                                val end = current.sourceToViewCoord(current.sWidth.toFloat(), current.sHeight.toFloat())
+                                if (start == null || end == null) null else RectF(
+                                    start.x + current.left, start.y + current.top,
+                                    end.x + current.left, end.y + current.top,
+                                )
+                            }
+                        }
+                        layer.bringToFront()
+                        layer.setBubbles(result.bubbles)
+                        session.prefetchAfter(page, state.config)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Toast.makeText(context, e.message ?: "Dịch AI thất bại.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            beginTranslation()
+        }
+
+        override fun onDetachedFromWindow() {
+            translationJob?.cancel()
+            overlay?.clear()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            overlay?.invalidate()
+        }
+
         var onImageLoaded: (() -> Unit)? = null
         var onImageLoadError: (() -> Unit)? = null
         var onScaleChanged: ((newScale: Float) -> Unit)? = null
@@ -63,6 +151,7 @@ open class ReaderPageImageView
         @CallSuper
         open fun onImageLoaded() {
             onImageLoaded?.invoke()
+            beginTranslation()
         }
 
         @CallSuper
@@ -73,6 +162,7 @@ open class ReaderPageImageView
         @CallSuper
         open fun onScaleChanged(newScale: Float) {
             onScaleChanged?.invoke(newScale)
+            overlay?.invalidate()
         }
 
         @CallSuper
@@ -85,6 +175,9 @@ open class ReaderPageImageView
             config: Config,
         ) {
             this.config = config
+            translationJob?.cancel()
+            translationPage = null
+            overlay?.clear()
             if (drawable is Animatable) {
                 prepareAnimatedImageView()
                 setAnimatedImage(drawable, config)
@@ -99,6 +192,10 @@ open class ReaderPageImageView
             isAnimated: Boolean,
             config: Config,
         ) {
+            this.config = config
+            translationJob?.cancel()
+            translationPage = null
+            overlay?.clear()
             if (isAnimated) {
                 prepareAnimatedImageView()
                 setAnimatedImage(inputStream, config)
@@ -110,6 +207,9 @@ open class ReaderPageImageView
 
         fun recycle() =
             pageView?.let {
+                translationJob?.cancel()
+                translationPage = null
+                overlay?.clear()
                 when (it) {
                     is SubsamplingScaleImageView -> it.recycle()
                     is AppCompatImageView -> it.dispose()
@@ -144,7 +244,7 @@ open class ReaderPageImageView
                                 newCenter: PointF?,
                                 origin: Int,
                             ) {
-                                // Not used
+                                overlay?.invalidate()
                             }
                         },
                     )

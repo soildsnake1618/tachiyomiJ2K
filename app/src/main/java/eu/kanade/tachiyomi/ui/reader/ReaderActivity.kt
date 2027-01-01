@@ -35,6 +35,11 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.AnimationUtils
+import android.widget.EditText
+import android.widget.Toast
+import android.text.InputType
+import androidx.appcompat.app.AlertDialog
+import eu.kanade.tachiyomi.ui.reader.translator.ReaderTranslationSession
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -180,6 +185,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
     val viewModel by viewModels<ReaderViewModel>()
 
     val scope = lifecycleScope
+    val translationSession by lazy { ReaderTranslationSession(this, lifecycleScope) }
 
     /**
      * Viewer used to display the pages (pager, webtoon, ...).
@@ -563,6 +569,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        menu.findItem(R.id.action_gemini_toggle)?.isChecked = translationSession.state.value.config.enabled
         val splitItem = menu.findItem(R.id.action_shift_double_page)
         splitItem?.isVisible = ((viewer as? PagerViewer)?.config?.doublePages ?: false) && !canShowSplitAtBottom()
         binding.chaptersSheet.shiftPageButton.isVisible = ((viewer as? PagerViewer)?.config?.doublePages ?: false) && canShowSplitAtBottom()
@@ -854,6 +861,18 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
      */
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.action_gemini_toggle -> {
+                val config = translationSession.state.value.config
+                if (config.enabled) {
+                    translationSession.setEnabled(false)
+                    invalidateOptionsMenu()
+                } else if (config.apiKey.isBlank()) {
+                    showGeminiSettings(true)
+                } else {
+                    confirmGeminiEnable()
+                }
+            }
+            R.id.action_gemini_settings -> showGeminiSettings(false)
             R.id.action_shift_double_page -> {
                 shiftDoublePages()
                 manuallyShiftedPages = true
@@ -861,6 +880,67 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    private fun confirmGeminiEnable() {
+        AlertDialog.Builder(this)
+            .setTitle("Bật Dịch AI?")
+            .setMessage("Ảnh trang truyện sẽ được gửi đến Gemini qua Internet. Có thể phát sinh phí API. Chỉ sử dụng nội dung bạn có quyền xử lý.")
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Bật") { _, _ ->
+                translationSession.setEnabled(true)
+                invalidateOptionsMenu()
+            }.show()
+    }
+
+    private fun showGeminiSettings(enableAfter: Boolean) {
+        val config = translationSession.state.value.config
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24.dpToPx, 8.dpToPx, 24.dpToPx, 0)
+        }
+        val key = EditText(this).apply {
+            hint = "Gemini API key"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+            setText(config.apiKey)
+        }
+        val model = EditText(this).apply {
+            hint = "Model Gemini"
+            isSingleLine = true
+            setText(config.model)
+        }
+        val language = EditText(this).apply {
+            hint = "Ngôn ngữ đích"
+            isSingleLine = true
+            setText(config.targetLanguage)
+        }
+        box.addView(key)
+        box.addView(model)
+        box.addView(language)
+        AlertDialog.Builder(this)
+            .setTitle("Cài đặt Dịch AI")
+            .setView(box)
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Lưu") { _, _ ->
+                val modelName = model.text.toString().trim()
+                if (!modelName.matches(Regex("[A-Za-z0-9._-]+"))) {
+                    Toast.makeText(this, "Tên model không hợp lệ.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                try {
+                    translationSession.configure(config.copy(
+                        apiKey = key.text.toString(),
+                        model = modelName,
+                        targetLanguage = language.text.toString().trim().ifBlank { "Vietnamese" },
+                        enabled = false,
+                    ))
+                    invalidateOptionsMenu()
+                    if (enableAfter && key.text.isNotBlank()) confirmGeminiEnable()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Không lưu được API key an toàn.", Toast.LENGTH_LONG).show()
+                }
+            }.show()
     }
 
     fun shiftDoublePages(
@@ -1948,6 +2028,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
         hasExtraPage: Boolean,
     ) {
         viewModel.onPageSelected(page, hasExtraPage)
+        translationSession.select(page, hasExtraPage)
         flashPage()
         val pages = page.chapter.pages ?: return
 
