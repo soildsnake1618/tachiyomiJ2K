@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
 import eu.kanade.tachiyomi.source.model.Page
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -29,12 +31,17 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
     private val client = PageTranslatorController(context.applicationContext)
     private val mutex = Mutex()
     private var prefetchJob: Job? = null
+    private var prefetchTarget: ReaderPage? = null
     data class State(val config: TranslatorConfig, val page: ReaderPage? = null, val spread: Boolean = false)
     val state = MutableStateFlow(State(readConfig()))
 
     fun select(page: ReaderPage, spread: Boolean) {
         if (state.value.page === page && state.value.spread == spread) return
-        prefetchJob?.cancel()
+        // If the next page is already being translated, let the foreground reader reuse it.
+        // Jumping elsewhere or entering a spread still cancels obsolete background work.
+        val reuse = !spread && page.firstHalf == null && prefetchJob?.isActive == true &&
+            prefetchTarget?.isFromSamePage(page) == true
+        if (!reuse) stopPrefetch()
         state.value = state.value.copy(page = page, spread = spread)
     }
 
@@ -45,14 +52,14 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
             .putString("gemini_target_lang", config.targetLanguage)
             .putString("gemini_model", config.model)
             .putBoolean("gemini_enabled", config.enabled && key.isNotEmpty()).apply()
-        prefetchJob?.cancel()
+        stopPrefetch()
         state.value = state.value.copy(config = config.copy(apiKey = key, enabled = config.enabled && key.isNotEmpty()))
     }
 
     fun setEnabled(enabled: Boolean) {
         val current = state.value.config
         prefs.edit().putBoolean("gemini_enabled", enabled && current.apiKey.isNotBlank()).apply()
-        prefetchJob?.cancel()
+        stopPrefetch()
         state.value = state.value.copy(config = current.copy(enabled = enabled && current.apiKey.isNotBlank()))
     }
 
@@ -69,6 +76,7 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
             mutex.withLock {
                 val manga = page.chapter.chapter.manga_id ?: 0L
                 val key = pageKey(page, config)
+                client.findCachedPage(manga, key, config)?.let { return@withLock it }
                 val priorPageKeys = page.chapter.pages.orEmpty().filter { it.index < page.index }
                     .sortedBy { it.index }.takeLast(3).map { pageKey(it, config) }
                 val stream = page.stream ?: error("Trang chưa tải xong.")
@@ -83,15 +91,40 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
             }
         }
 
-    fun prefetchAfter(page: ReaderPage, config: TranslatorConfig) {
-        if (!config.enabled || !isSelected(page)) return
+    private fun stopPrefetch() {
         prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchTarget = null
+    }
+
+    fun prefetchAfter(page: ReaderPage, config: TranslatorConfig) {
+        if (!config.enabled || !isSelected(page) || state.value.spread) return
+        stopPrefetch()
         prefetchJob = scope.launch {
             val pages = page.chapter.pages.orEmpty()
-            pages.filter { it.index > page.index }.take(1).forEach { next ->
-                if (!isSelected(page) || state.value.config != config) return@launch
-                if (next.statusFlow.value == Page.State.READY && next.stream != null && next.firstHalf == null) {
-                    try { translate(next, config) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            val upcoming = pages.filter { it.index > page.index }.sortedBy { it.index }.take(3)
+            for (next in upcoming) {
+                if (!isSelected(page) || state.value.config != config || state.value.spread) return@launch
+                if (next.firstHalf != null) continue
+                prefetchTarget = next
+                try {
+                    // Reader's normal image preloader often already has these pages. On an
+                    // online chapter request just the missing image at low priority, not the
+                    // whole chapter. Stop waiting after 25 seconds rather than hogging the queue.
+                    val imageReady = next.statusFlow.value == Page.State.READY && next.stream != null
+                    if (!imageReady) {
+                        val loader = next.chapter.pageLoader as? HttpPageLoader ?: continue
+                        val ready = withTimeoutOrNull(25_000) { loader.awaitTranslationImage(next) } == true
+                        if (!ready || next.stream == null) continue
+                    }
+                    if (state.value.config != config || state.value.spread ||
+                        (!isSelected(page) && !isSelected(next))) return@launch
+                    translate(next, config)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Avoid sending additional requests after a quota or service failure.
+                    return@launch
                 }
             }
         }

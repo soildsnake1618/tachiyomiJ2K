@@ -8,7 +8,7 @@ MangaNexus has a separate application ID and a persistent private CI signing key
 - Enter your own Gemini key, model and target language. Suggested: gemini-helium or gemini-3.8-flash for quality; gemini-3.5-flash-lite for economy. It is encrypted with Android Keystore; no key is built into the APK or repository.
 - Select **Dịch AI** to consent to sending page images to Google. API usage may have costs.
 - Use single-page or normal vertical/webtoon mode without border-crop, split/merged pages or animations. The initial implementation deliberately skips unsupported transformed images instead of misplacing overlays.
-- Active page translation is aligned to source coordinates, cached locally by chapter/page/model/language, and one next ready page is eligible for cancellable prefetch. Up to 24 dialogue pairs, preferentially from recent cached preceding pages, help preserve names and forms of address.
+- Active page translation is aligned to source coordinates, cached locally by chapter/page/model/language, and up to three following pages are translated sequentially in the background; moving to the in-flight page reuses its request, while jumping elsewhere cancels obsolete work. Online images are queued at low priority if needed. Up to 24 dialogue pairs, preferentially from recent cached preceding pages, help preserve names and forms of address.
 
 ## Validation checklist
 - Install beside the official release on an ARM64 Android device and open a locally authorized comic.

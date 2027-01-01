@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -131,6 +132,22 @@ class HttpPageLoader(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Request exactly this future page at background priority for AI translation.
+     * Cancelling the caller removes its queued request without interrupting normal page loads.
+     */
+    suspend fun awaitTranslationImage(page: ReaderPage): Boolean {
+        if (isRecycled || page.status == Page.State.ERROR) return false
+        val queued = if (page.status == Page.State.QUEUE) {
+            PriorityPage(page, 0).also { queue.offer(it) }
+        } else null
+        try {
+            return page.statusFlow.first { it == Page.State.READY || it == Page.State.ERROR } == Page.State.READY
+        } finally {
+            if (queued != null) queue.remove(queued)
         }
     }
 

@@ -20,6 +20,9 @@ class PageTranslatorController(
     /** Rolling memory per mangaId to preserve character names & Vietnamese pronouns. */
     private val contextMemory = ConcurrentHashMap<Triple<Long, String, String>, LinkedHashMap<String, List<String>>>()
 
+    fun findCachedPage(mangaId: Long, pageKey: String, config: TranslatorConfig): PageTranslationResult? =
+        cache.get(pageKey, config.targetLanguage)?.also { appendContext(mangaId, it) }
+
     suspend fun translatePage(
         mangaId: Long,
         pageKey: String,
@@ -27,10 +30,7 @@ class PageTranslatorController(
         config: TranslatorConfig,
         priorPageKeys: List<String> = emptyList(),
     ): PageTranslationResult {
-        cache.get(pageKey, config.targetLanguage)?.let { cached ->
-            appendContext(mangaId, cached)
-            return cached
-        }
+        findCachedPage(mangaId, pageKey, config)?.let { return it }
 
         val key = Triple(mangaId, config.targetLanguage, config.model)
         val cachedPrior = priorPageKeys.mapNotNull { cache.get(it, config.targetLanguage) }
