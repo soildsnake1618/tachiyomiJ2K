@@ -36,6 +36,8 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.widget.EditText
+import android.widget.AutoCompleteTextView
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import android.text.InputType
 import androidx.appcompat.app.AlertDialog
@@ -905,10 +907,13 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
             isSingleLine = true
             setText(config.apiKey)
         }
-        val model = EditText(this).apply {
+        val model = AutoCompleteTextView(this).apply {
             hint = "Model Gemini"
             isSingleLine = true
-            setText(config.model)
+            val models = listOf("gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon")
+            setAdapter(ArrayAdapter(this@ReaderActivity, android.R.layout.simple_dropdown_item_1line, models))
+            setText(config.model, false)
+            setOnClickListener { showDropDown() }
         }
         val language = EditText(this).apply {
             hint = "Ngôn ngữ đích"
@@ -933,10 +938,10 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
                         apiKey = key.text.toString(),
                         model = modelName,
                         targetLanguage = language.text.toString().trim().ifBlank { "Vietnamese" },
-                        enabled = false,
+                        enabled = config.enabled,
                     ))
                     invalidateOptionsMenu()
-                    if (enableAfter && key.text.isNotBlank()) confirmGeminiEnable()
+                    if (enableAfter && !config.enabled && key.text.isNotBlank()) confirmGeminiEnable()
                 } catch (_: Exception) {
                     Toast.makeText(this, "Không lưu được API key an toàn.", Toast.LENGTH_LONG).show()
                 }

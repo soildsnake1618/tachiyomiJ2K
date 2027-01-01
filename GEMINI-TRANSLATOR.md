@@ -1,14 +1,14 @@
-# TachiJ2K AI – Vietnamese translation prototype
+# MangaNexus – Vietnamese AI translation
 
 Based on upstream TachiJ2K and the supplied Gemini module, integrated into the Reader's active-page lifecycle.
-The debug APK has an independent application ID. Back up the original app's library before restoring it into this build. Do not uninstall the original.
+MangaNexus has a separate application ID and a persistent private CI signing key. It installs alongside the earlier TachiJ2K AI build; back up that app before restoring your library into MangaNexus. Do not uninstall the original until verified.
 
 ## Usage
 - Open a chapter; open the Reader's toolbar overflow menu and choose **Cài đặt Dịch AI**.
-- Enter your own Gemini key, model and target language. It is encrypted with Android Keystore; no key is built into the APK or repository.
+- Enter your own Gemini key, model and target language. Suggested: gemini-helium or gemini-3.8-flash for quality; gemini-3.5-flash-lite for economy. It is encrypted with Android Keystore; no key is built into the APK or repository.
 - Select **Dịch AI** to consent to sending page images to Google. API usage may have costs.
 - Use single-page or normal vertical/webtoon mode without border-crop, split/merged pages or animations. The initial implementation deliberately skips unsupported transformed images instead of misplacing overlays.
-- Active page translation is aligned to source coordinates, cached locally by chapter/page/model/language, and next two ready pages are eligible for prefetch.
+- Active page translation is aligned to source coordinates, cached locally by chapter/page/model/language, and one next ready page is eligible for cancellable prefetch. Up to 24 dialogue pairs, preferentially from recent cached preceding pages, help preserve names and forms of address.
 
 ## Validation checklist
 - Install beside the official release on an ARM64 Android device and open a locally authorized comic.
@@ -18,3 +18,5 @@ The debug APK has an independent application ID. Back up the original app's libr
 - Reader does not support exact overlay geometry when pages are cropped, merged, split, or padded by a hinge. Animated images are excluded.
 
 Compile verification via GitHub Actions is required before distributing the APK; runtime validation needs a device and authorized Gemini key.
+
+CI uses the repository Actions secret MANGANEXUS_SIGNING_KEY (base64-encoded private Android debug keystore) for consistent future updates. Never commit the key.

@@ -18,20 +18,28 @@ class PageTranslatorController(
     private val inFlight = ConcurrentHashMap<String, Job>()
 
     /** Rolling memory per mangaId to preserve character names & Vietnamese pronouns. */
-    private val contextMemory = ConcurrentHashMap<Long, MutableList<String>>()
+    private val contextMemory = ConcurrentHashMap<Triple<Long, String, String>, LinkedHashMap<String, List<String>>>()
 
     suspend fun translatePage(
         mangaId: Long,
         pageKey: String,
         bitmap: Bitmap,
         config: TranslatorConfig,
+        priorPageKeys: List<String> = emptyList(),
     ): PageTranslationResult {
         cache.get(pageKey, config.targetLanguage)?.let { cached ->
             appendContext(mangaId, cached)
             return cached
         }
 
-        val recent = contextMemory[mangaId]?.toList().orEmpty()
+        val key = Triple(mangaId, config.targetLanguage, config.model)
+        val cachedPrior = priorPageKeys.mapNotNull { cache.get(it, config.targetLanguage) }
+            .flatMap { contextLines(it) }
+        val memory = contextMemory[key]?.let { pages ->
+            synchronized(pages) { pages.filterKeys { it != pageKey }.values.flatten() }
+        }.orEmpty()
+        // Prefer preceding cached pages (even after restarting the reader) rather than future prefetch.
+        val recent = (cachedPrior.ifEmpty { memory }).distinct().takeLast(24)
         val result = client.translatePage(
             bitmap = bitmap,
             pageKey = pageKey,
@@ -67,7 +75,7 @@ class PageTranslatorController(
     }
 
     fun clearMangaContext(mangaId: Long) {
-        contextMemory.remove(mangaId)
+        contextMemory.keys.filter { it.first == mangaId }.forEach { contextMemory.remove(it) }
     }
 
     fun cancelAll() {
@@ -75,15 +83,17 @@ class PageTranslatorController(
         inFlight.clear()
     }
 
+    private fun contextLines(result: PageTranslationResult): List<String> = result.bubbles.map {
+        "${it.original.take(300)} -> ${it.translated.take(300)}"
+    }
+
     private fun appendContext(mangaId: Long, result: PageTranslationResult) {
-        val list = contextMemory.getOrPut(mangaId) { mutableListOf() }
-        synchronized(list) {
-            result.bubbles.forEach { b ->
-                list.add("${b.original} -> ${b.translated}")
-            }
-            while (list.size > 24) {
-                list.removeAt(0)
-            }
+        val key = Triple(mangaId, result.targetLanguage, result.model)
+        val pages = contextMemory.getOrPut(key) { linkedMapOf() }
+        synchronized(pages) {
+            pages.remove(result.pageKey)
+            pages[result.pageKey] = contextLines(result)
+            while (pages.size > 4) pages.remove(pages.keys.first())
         }
     }
 }

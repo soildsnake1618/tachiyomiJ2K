@@ -59,11 +59,18 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
     fun isSelected(page: ReaderPage): Boolean =
         state.value.page?.isFromSamePage(page) == true && state.value.page?.firstHalf == page.firstHalf
 
+    private fun pageKey(page: ReaderPage, config: TranslatorConfig): String {
+        val chapter = page.chapter.chapter
+        return "v2:${chapter.manga_id ?: 0L}:${chapter.id}:${page.index}:${page.imageUrl.orEmpty()}:${config.model}"
+    }
+
     suspend fun translate(page: ReaderPage, config: TranslatorConfig): PageTranslationResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val manga = page.chapter.chapter.manga_id ?: 0L
-                val key = "v2:$manga:${page.chapter.chapter.id}:${page.index}:${page.imageUrl.orEmpty()}:${config.model}"
+                val key = pageKey(page, config)
+                val priorPageKeys = page.chapter.pages.orEmpty().filter { it.index < page.index }
+                    .sortedBy { it.index }.takeLast(3).map { pageKey(it, config) }
                 val stream = page.stream ?: error("Trang chưa tải xong.")
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 stream().use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -72,7 +79,7 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
                 while (maxOf(bounds.outWidth, bounds.outHeight) / sample > config.maxImageDimensionPx * 2) sample *= 2
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
                 val bitmap = stream().use { BitmapFactory.decodeStream(it, null, opts) } ?: error("Không đọc được ảnh.")
-                try { client.translatePage(manga, key, bitmap, config) } finally { bitmap.recycle() }
+                try { client.translatePage(manga, key, bitmap, config, priorPageKeys) } finally { bitmap.recycle() }
             }
         }
 
@@ -81,7 +88,7 @@ class ReaderTranslationSession(context: Context, private val scope: CoroutineSco
         prefetchJob?.cancel()
         prefetchJob = scope.launch {
             val pages = page.chapter.pages.orEmpty()
-            pages.filter { it.index > page.index }.take(2).forEach { next ->
+            pages.filter { it.index > page.index }.take(1).forEach { next ->
                 if (!isSelected(page) || state.value.config != config) return@launch
                 if (next.statusFlow.value == Page.State.READY && next.stream != null && next.firstHalf == null) {
                     try { translate(next, config) } catch (e: CancellationException) { throw e } catch (_: Exception) { }

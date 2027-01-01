@@ -1,4 +1,4 @@
-name: Build TachiJ2K Translator APK
+name: Build MangaNexus APK
 on:
   push:
     branches: [ai-translator]
@@ -23,13 +23,34 @@ jobs:
           java-version: 21
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+      - name: Restore private MangaNexus signing key
+        env:
+          MANGANEXUS_SIGNING_KEY: ${{ secrets.MANGANEXUS_SIGNING_KEY }}
+        run: |
+          set -eu
+          test -n "$MANGANEXUS_SIGNING_KEY"
+          mkdir -p ~/.android
+          printf '%s' "$MANGANEXUS_SIGNING_KEY" | base64 --decode > ~/.android/debug.keystore
+          chmod 600 ~/.android/debug.keystore
       - name: Build ARM64 Android debug APK
         run: |
           chmod +x gradlew
           ./gradlew assembleDevDebug --stacktrace
+      - name: Verify ARM64 APK signature and application identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_SDK_ROOT"
+          tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk="$(find app/build/outputs/apk/dev/debug -name '*arm64-v8a*.apk' -print -quit)"
+          test -n "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > /tmp/manganexus-badging.txt
+          grep -F "package: name='eu.kanade.tachiyomi.manganexus'" /tmp/manganexus-badging.txt
+          grep -F "application-label:'MangaNexus'" /tmp/manganexus-badging.txt
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: tachij2k-ai-arm64
+          name: manganexus-arm64
           path: app/build/outputs/apk/dev/debug/*arm64-v8a*.apk
           if-no-files-found: error
