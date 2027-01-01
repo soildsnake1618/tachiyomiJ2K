@@ -74,7 +74,7 @@ class TranslatedBubbleOverlayView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, bgPaint)
 
             val innerW = (rect.width() - padPx * 2).toInt().coerceAtLeast(16)
-            val innerH = (rect.height() - padPx * 2).coerceAtLeast(16)
+            val innerH = (rect.height() - padPx * 2).toInt().coerceAtLeast(16)
 
             textPaint.color = safeColor(bubble.textColorHex, Color.parseColor("#111111"))
             val alignment = when (bubble.align.lowercase()) {

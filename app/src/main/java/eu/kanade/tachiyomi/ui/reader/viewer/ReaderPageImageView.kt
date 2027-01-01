@@ -244,7 +244,7 @@ open class ReaderPageImageView
                                 newCenter: PointF?,
                                 origin: Int,
                             ) {
-                                overlay?.invalidate()
+                                this@ReaderPageImageView.overlay?.invalidate()
                             }
                         },
                     )
